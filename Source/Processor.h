@@ -8,6 +8,8 @@
 #include <NAM/get_dsp.h>
 #include <condition_variable>
 #include <deque>
+#include <map>
+#include <optional>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
 #include <thread>
@@ -108,7 +110,25 @@ class LowlineProcessor : public juce::AudioProcessor,
     static juce::AudioProcessorValueTreeState::ParameterLayout parameters();
 
   private:
-    float p(const char *id) const { return state.getRawParameterValue(id)->load(); }
+    // Raw parameter values, looked up once in the constructor. Looking a parameter up by name
+    // is a std::map search with string compares; the audio callback reads ~25 values per sample.
+    struct ParameterValues
+    {
+        std::atomic<float> *input = nullptr, *output = nullptr, *source = nullptr, *compOn = nullptr,
+                           *threshold = nullptr, *ratio = nullptr, *attack = nullptr, *release = nullptr,
+                           *makeup = nullptr, *driveOn = nullptr, *drive = nullptr, *pedalOn = nullptr,
+                           *ampOn = nullptr, *cabOn = nullptr, *bass = nullptr, *mid = nullptr,
+                           *treble = nullptr, *blend = nullptr, *invert = nullptr, *align = nullptr,
+                           *delayOn = nullptr, *time = nullptr, *feedback = nullptr, *delayMix = nullptr,
+                           *highcut = nullptr, *ping = nullptr, *reverbOn = nullptr, *reverbMix = nullptr,
+                           *bypass = nullptr, *gateOn = nullptr, *gateThreshold = nullptr,
+                           *gateRelease = nullptr, *lowMid = nullptr, *highMid = nullptr,
+                           *lowMidFreq = nullptr, *midFreq = nullptr, *highMidFreq = nullptr,
+                           *crossOn = nullptr, *crossFreq = nullptr, *normOn = nullptr,
+                           *normTarget = nullptr, *tunerOn = nullptr, *tunerMute = nullptr,
+                           *tunerRef = nullptr, *sync = nullptr, *hostSync = nullptr, *tempo = nullptr,
+                           *division = nullptr, *lowcut = nullptr;
+    } par;
     void set(const char *, float);
     void midi(const juce::MidiBuffer &);
     void workerLoop();
@@ -127,6 +147,34 @@ class LowlineProcessor : public juce::AudioProcessor,
     std::atomic<bool> hasMidiSettings{false}, midiSettingsDirty{false};
     std::mutex presetMutex;
     juce::MemoryBlock pendingPreset;
+    // Opening a preset and saving a portable one read and write every embedded NAM and IR, which
+    // can be hundreds of MB: both run on the worker. presetWork counts those not finished yet
+    // (busy stays true meanwhile); the results reach the message thread in handleAsyncUpdate.
+    struct PortableSave
+    {
+        juce::File file;
+        juce::MemoryBlock state;
+        juce::String signature; // of state: the preset is clean once this is on disk
+    };
+    std::optional<juce::File> presetToOpen;      // presetMutex
+    std::optional<PortableSave> portableToSave;  // presetMutex
+    int openedPresets = 0;                       // presetMutex: built, waiting in pendingPreset
+    std::optional<juce::String> savedSignature;  // presetMutex: portable save written
+    std::atomic<bool> presetRequested{false};
+    std::atomic<int> presetWork{0};
+    void finishPresetWork(int count = 1);
+    bool writePortablePreset(const juce::File &, const juce::MemoryBlock &state);
+    // Presets already extracted, by path: Program Change switching then neither reads the file
+    // again nor decodes and hashes its embedded assets (see buildPreset).
+    struct ExtractedPreset
+    {
+        juce::Time modified;
+        juce::int64 size = 0;
+        juce::MemoryBlock bytes;
+        juce::StringArray assets;
+    };
+    std::mutex extractedMutex;
+    std::map<juce::String, ExtractedPreset> extracted;
     void setStatus(const juce::String &);
     std::atomic<int> program{0};
     std::atomic<bool> italian{true};
@@ -166,6 +214,7 @@ class LowlineProcessor : public juce::AudioProcessor,
     struct SetupChanged : std::runtime_error { using std::runtime_error::runtime_error; };
     std::deque<Job> jobs;
     bool stopping = false;
+    bool jobRunning = false; // jobsMutex: the worker is loading a job it took from jobs
     std::thread worker;
     lowline::Compressor compressor;
     lowline::Delay delay;

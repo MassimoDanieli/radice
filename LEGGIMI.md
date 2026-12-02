@@ -1,4 +1,6 @@
-# Radice 0.5.2
+# Radice 0.5.3
+
+*Novità della 0.5.3: circa 4,5 volte meno CPU per l'elaborazione di Radice; il Program Change verso un preset portabile passa da circa 90 ms a circa 2 ms; aprire un preset e salvarne uno portabile non blocca più la finestra.*
 
 *Novità della 0.5.2: JUCE 8.0.17 rende più sicura l'apertura dei file. Un WAV o AIFF con un numero di canali malformato poteva far chiudere l'app; anche ZIP, JSON e XML sono letti con più controlli. Conta perché Radice apre IR, basi e preset scelti dal disco.*
 
