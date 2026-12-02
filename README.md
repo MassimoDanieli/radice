@@ -1,4 +1,4 @@
-# Radice 0.5.2 — Bass NAM + IR rig
+# Radice 0.5.3 — Bass NAM + IR rig
 
 A free, open-source native bass rig for macOS (Apple Silicon + Intel), Windows x64 and Linux x64, plus an iPad/iPhone app and AUv3. Standalone and VST3; AU is also built for macOS. Original project for Massimo Danieli, not affiliated with NamRay, Neural Amp Modeler or TONE3000.
 
@@ -16,6 +16,7 @@ App pronta all'uso: non serve compilare. / Ready-built app: no compilation neede
 
 ## New in 0.5
 
+- **0.5.3 — lighter and quicker:** about 4.5 times less CPU for Radice's own processing; Program Change to a portable preset in about 2 ms instead of about 90 ms; opening a preset and saving a portable one no longer freeze the window.
 - **0.5.2 — safer file loading:** JUCE 8.0.17 hardens WAV/AIFF reading (a malformed channel count could crash), ZIP, JSON and XML parsing. Worth having because Radice opens IRs, backing tracks and presets you pick from disk.
 - **0.5.1 — iPad and iPhone:** Radice launches on iPadOS/iOS 27 (it closed at once before), the AUDIO settings open inside the interface and close with OK, and the app is ready for TestFlight. Desktop builds move to JUCE 8.0.16 as well.
 

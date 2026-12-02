@@ -70,6 +70,29 @@ LowlineProcessor::LowlineProcessor()
                          .withOutput("Output", AudioChannelSet::stereo(), true)),
       state(*this, nullptr, "Lowline", parameters())
 {
+    const auto value = [this](const char *id)
+    {
+        auto *raw = state.getRawParameterValue(id);
+        if (raw == nullptr) throw std::logic_error(std::string("Unknown parameter ") + id);
+        return raw;
+    };
+    par.input = value("input"); par.output = value("output"); par.source = value("source");
+    par.compOn = value("compOn"); par.threshold = value("threshold"); par.ratio = value("ratio");
+    par.attack = value("attack"); par.release = value("release"); par.makeup = value("makeup");
+    par.driveOn = value("driveOn"); par.drive = value("drive"); par.pedalOn = value("pedalOn");
+    par.ampOn = value("ampOn"); par.cabOn = value("cabOn"); par.bass = value("bass"); par.mid = value("mid");
+    par.treble = value("treble"); par.blend = value("blend"); par.invert = value("invert");
+    par.align = value("align"); par.delayOn = value("delayOn"); par.time = value("time");
+    par.feedback = value("feedback"); par.delayMix = value("delayMix"); par.highcut = value("highcut");
+    par.ping = value("ping"); par.reverbOn = value("reverbOn"); par.reverbMix = value("reverbMix");
+    par.bypass = value("bypass"); par.gateOn = value("gateOn"); par.gateThreshold = value("gateThreshold");
+    par.gateRelease = value("gateRelease"); par.lowMid = value("lowMid"); par.highMid = value("highMid");
+    par.lowMidFreq = value("lowMidFreq"); par.midFreq = value("midFreq");
+    par.highMidFreq = value("highMidFreq"); par.crossOn = value("crossOn");
+    par.crossFreq = value("crossFreq"); par.normOn = value("normOn"); par.normTarget = value("normTarget");
+    par.tunerOn = value("tunerOn"); par.tunerMute = value("tunerMute"); par.tunerRef = value("tunerRef");
+    par.sync = value("sync"); par.hostSync = value("hostSync"); par.tempo = value("tempo");
+    par.division = value("division"); par.lowcut = value("lowcut");
     for (auto *parameter : getParameters()) parameter->addListener(this);
     for (auto *parameter : getParameters())
         if (auto *ranged = dynamic_cast<RangedAudioParameter *>(parameter)) midiTargets.push_back(ranged);
@@ -104,8 +127,8 @@ void LowlineProcessor::prepareToPlay(double sr, int n)
     work.setSize(2, maxBlock);
     dry.setSize(2, maxBlock);
     raw.setSize(1, maxBlock);
-    bypassMix.prepare(sr, p("bypass") > .5f ? 1.f : 0.f);
-    driveMix.prepare(sr, p("driveOn") > .5f ? 1.f : 0.f);
+    bypassMix.prepare(sr, par.bypass->load() > .5f ? 1.f : 0.f);
+    driveMix.prepare(sr, par.driveOn->load() > .5f ? 1.f : 0.f);
     saturator.reset();
     limiter.prepare(sr);
     studio.prepare(sr, maxBlock);
@@ -116,19 +139,19 @@ void LowlineProcessor::prepareToPlay(double sr, int n)
     for (auto &e : eq)
         e.reset();
     updateEq(true);
-    inputGain.prepare(sr, lowline::db(p("input")));
-    outputGain.prepare(sr, lowline::db(p("output")));
-    blend.prepare(sr, p("blend") * .01f);
-    drive.prepare(sr, lowline::db(p("drive")));
-    delayMix.prepare(sr, p("delayOn") ? p("delayMix") * .01f : 0);
-    reverbMix.prepare(sr, p("reverbOn") ? p("reverbMix") * .01f : 0);
+    inputGain.prepare(sr, lowline::db(par.input->load()));
+    outputGain.prepare(sr, lowline::db(par.output->load()));
+    blend.prepare(sr, par.blend->load() * .01f);
+    drive.prepare(sr, lowline::db(par.drive->load()));
+    delayMix.prepare(sr, par.delayOn->load() ? par.delayMix->load() * .01f : 0);
+    reverbMix.prepare(sr, par.reverbOn->load() ? par.reverbMix->load() * .01f : 0);
     bool compatible = true;
     for (auto &capture : captures) compatible = capture.prepare(sr, maxBlock) && compatible;
     if (!compatible) setStatus("NAM bypassed: match the device sample rate to the model, then reload.");
     gate.prepare(sr);
     crossover.reset();
-    crossMix.prepare(sr, p("crossOn"));
-    muteGain.prepare(sr, p("tunerOn") && p("tunerMute") ? 0.f : 1.f);
+    crossMix.prepare(sr, par.crossOn->load());
+    muteGain.prepare(sr, par.tunerOn->load() && par.tunerMute->load() ? 0.f : 1.f);
     tuner.prepare(sr);
     setLatencySamples(limiter.delaySamples);
 }
@@ -285,8 +308,8 @@ void LowlineProcessor::tapTempoAt(double now)
     }
     set("tempo", bpm);
     // Without tempo sync TAP sets the delay time directly, like a delay pedal.
-    if (p("sync") < .5f)
-        set("time", std::clamp(lowline::tempoDelay(bpm, int(p("division"))), 30.f, 1500.f));
+    if (par.sync->load() < .5f)
+        set("time", std::clamp(lowline::tempoDelay(bpm, int(par.division->load())), 30.f, 1500.f));
 }
 void LowlineProcessor::assignProgram(int pc, const File &file)
 {
@@ -356,20 +379,20 @@ void LowlineProcessor::processBlock(AudioBuffer<float> &buffer, MidiBuffer &m)
     const double started = Time::getMillisecondCounterHiRes();
     if (measureAfterLoad && !busy) { measureAfterLoad = false; measureRequested = true; }
     if (measureRequested.exchange(false)) { measureStartVersion = stateVersion.load(); measureEnergy = 0; measureCount = 0; measureRemaining = int(rate.load()*5); measuredRms = -100; }
-    float bpm = p("tempo");
+    float bpm = par.tempo->load();
     bool host = false;
-    if (p("sync") && p("hostSync"))
+    if (par.sync->load() && par.hostSync->load())
         if (auto *playhead = getPlayHead())
             if (auto position = playhead->getPosition())
                 if (auto tempo = position->getBpm(); tempo && std::isfinite(*tempo) && *tempo >= 30 && *tempo <= 300)
                 { bpm = float(*tempo); host = true; }
     effectiveTempo = bpm;
     usingHostTempo = host;
-    effectiveDelay = p("sync") ? lowline::tempoDelay(bpm, int(p("division"))) : p("time");
+    effectiveDelay = par.sync->load() ? lowline::tempoDelay(bpm, int(par.division->load())) : par.time->load();
     for (int off = 0; off < buffer.getNumSamples(); off += maxBlock)
     {
         const int n = std::min(maxBlock.load(), buffer.getNumSamples() - off);
-        studio.captureInput(buffer, off, n, int(p("source")), getTotalNumInputChannels());
+        studio.captureInput(buffer, off, n, int(par.source->load()), getTotalNumInputChannels());
         processChunk(buffer, off, n);
         for (int i = off; i < off+n; ++i)
         {
@@ -417,7 +440,7 @@ void LowlineProcessor::limitOutput(AudioBuffer<float> &buffer, bool allowMute)
     {
         float l = buffer.getSample(0, i), r = getTotalNumOutputChannels() > 1 ? buffer.getSample(1, i) : l;
         limiter.tick(l, r);
-        const float mute = muteGain.next(allowMute && p("tunerOn") && p("tunerMute") ? 0.f : 1.f);
+        const float mute = muteGain.next(allowMute && par.tunerOn->load() && par.tunerMute->load() ? 0.f : 1.f);
         l *= mute; r *= mute;
         if (limiter.gain < .999f)
             clipped = true;
@@ -432,8 +455,8 @@ void LowlineProcessor::limitOutput(AudioBuffer<float> &buffer, bool allowMute)
 void LowlineProcessor::updateEq(bool snap)
 {
     // Band gains and frequencies glide (about 20 ms) instead of stepping once per block.
-    const float target[5][2] = {{p("bass"), 100}, {p("lowMid"), p("lowMidFreq")}, {p("mid"), p("midFreq")},
-                                {p("highMid"), p("highMidFreq")}, {p("treble"), 3500}};
+    const float target[5][2] = {{par.bass->load(), 100}, {par.lowMid->load(), par.lowMidFreq->load()}, {par.mid->load(), par.midFreq->load()},
+                                {par.highMid->load(), par.highMidFreq->load()}, {par.treble->load(), 3500}};
     const float k = snap ? 1.f : .2f; // called every 32 samples
     for (size_t b = 0; b < 5; ++b)
     {
@@ -446,8 +469,8 @@ void LowlineProcessor::updateEq(bool snap)
 }
 void LowlineProcessor::processChunk(AudioBuffer<float> &out, int off, int n)
 {
-    const float inTarget = lowline::db(p("input")), outTarget = lowline::db(p("output"));
-    const bool bypass = p("bypass") > .5f;
+    const float inTarget = lowline::db(par.input->load()), outTarget = lowline::db(par.output->load());
+    const bool bypass = par.bypass->load() > .5f;
     // The rig keeps running while the bypass crossfade (15 ms) is in progress; only a fully
     // bypassed rig skips the processing. Delay and reverb tails still fade out on bypass.
     const bool process = !bypass || bypassMix.value < .9999f;
@@ -455,7 +478,7 @@ void LowlineProcessor::processChunk(AudioBuffer<float> &out, int off, int n)
         const SpinLock::ScopedTryLockType publish(publicationLock);
         if (publish.isLocked()) for (auto &capture : captures) capture.beginChunk();
     }
-    const int source = int(p("source")), inputs = getTotalNumInputChannels();
+    const int source = int(par.source->load()), inputs = getTotalNumInputChannels();
     for (int i = 0; i < n; ++i)
     {
         float x = out.getSample(source == 1 && inputs > 1 ? 1 : 0, off + i);
@@ -463,23 +486,23 @@ void LowlineProcessor::processChunk(AudioBuffer<float> &out, int off, int n)
             x = .5f * (out.getSample(0, off + i) + out.getSample(1, off + i));
         if (!std::isfinite(x))
             x = 0;
-        if (p("tunerOn")) tuner.push(x);
+        if (par.tunerOn->load()) tuner.push(x);
         x *= inputGain.next(inTarget);
         raw.setSample(0, i, x);
-        x = gate.tick(x, p("gateOn") && process, p("gateThreshold"), p("gateRelease"));
-        if (p("compOn") > .5f && process)
-            x = compressor.tick(x, p("threshold"), p("ratio"), p("attack"), p("release"), p("makeup"));
+        x = gate.tick(x, par.gateOn->load() && process, par.gateThreshold->load(), par.gateRelease->load());
+        if (par.compOn->load() > .5f && process)
+            x = compressor.tick(x, par.threshold->load(), par.ratio->load(), par.attack->load(), par.release->load(), par.makeup->load());
         dry.setSample(0, i, x);
         work.setSample(0, i, x);
     }
-    gainReduction = p("compOn") > .5f && !bypass ? compressor.reduction : 0;
+    gainReduction = par.compOn->load() > .5f && !bypass ? compressor.reduction : 0;
     if (process)
     {
-        const float driveTarget = p("driveOn") > .5f ? 1.f : 0.f;
+        const float driveTarget = par.driveOn->load() > .5f ? 1.f : 0.f;
         if (driveTarget > 0 || driveMix.value > 1.e-4f)
             for (int i = 0; i < n; ++i)
             {
-                const float g = drive.next(lowline::db(p("drive")));
+                const float g = drive.next(lowline::db(par.drive->load()));
                 const float m = driveMix.next(driveTarget), x = work.getSample(0, i);
                 work.setSample(0, i, x + m * (saturator.tick(x * g) - x));
             }
@@ -490,8 +513,8 @@ void LowlineProcessor::processChunk(AudioBuffer<float> &out, int off, int n)
         }
         work.copyFrom(1, 0, work, 0, 0, n);
         for (int stage = 0; stage < 2; ++stage)
-            captures[size_t(stage)].process(work, n, p(stage == 0 ? "pedalOn" : "ampOn") > .5f,
-                                           p("normOn") > .5f, p("normTarget"), false);
+            captures[size_t(stage)].process(work, n, (stage == 0 ? par.pedalOn : par.ampOn)->load() > .5f,
+                                           par.normOn->load() > .5f, par.normTarget->load(), false);
         for (int i = 0; i < n; ++i)
         {
             if ((i & 31) == 0) updateEq(false);
@@ -504,16 +527,16 @@ void LowlineProcessor::processChunk(AudioBuffer<float> &out, int off, int n)
         }
     }
     work.copyFrom(1, 0, work, 0, 0, n);
-    if (process) captures[Cab].process(work, n, p("cabOn") > .5f, false, 0, false);
-    const float polarity = p("invert") > .5f ? -1.f : 1.f;
+    if (process) captures[Cab].process(work, n, par.cabOn->load() > .5f, false, 0, false);
+    const float polarity = par.invert->load() > .5f ? -1.f : 1.f;
     for (int i = 0; i < n; ++i)
     {
         const float original = dry.getSample(0, i);
-        const float low = crossover.low(original, rate, p("crossFreq"));
-        const float amount = crossMix.next(p("crossOn"));
+        const float low = crossover.low(original, rate, par.crossFreq->load());
+        const float amount = crossMix.next(par.crossOn->load());
         const float clean = (1 - amount) * original + amount * low;
-        float d = dryDelay.tick(clean, p("align") * .001f * float(rate.load())) * polarity;
-        float wet = blend.next(p("blend") * .01f);
+        float d = dryDelay.tick(clean, par.align->load() * .001f * float(rate.load())) * polarity;
+        float wet = blend.next(par.blend->load() * .01f);
         const float b = bypassMix.next(bypass ? 1.f : 0.f);
         for (int ch = 0; ch < 2; ++ch)
         {
@@ -524,18 +547,18 @@ void LowlineProcessor::processChunk(AudioBuffer<float> &out, int off, int n)
     for (int i = 0; i < n; ++i)
     {
         float l = work.getSample(0, i), r = work.getSample(1, i);
-        float mix = delayMix.next(!bypass && p("delayOn") > .5f ? p("delayMix") * .01f : 0);
-        delay.tick(l, r, effectiveDelay.load(), p("feedback") * .01f, mix, p("ping") > .5f, p("highcut"),
-                   !bypass && p("delayOn") > .5f ? 1.f : 0.f, p("lowcut"));
+        float mix = delayMix.next(!bypass && par.delayOn->load() > .5f ? par.delayMix->load() * .01f : 0);
+        delay.tick(l, r, effectiveDelay.load(), par.feedback->load() * .01f, mix, par.ping->load() > .5f, par.highcut->load(),
+                   !bypass && par.delayOn->load() > .5f ? 1.f : 0.f, par.lowcut->load());
         work.setSample(0, i, l);
         work.setSample(1, i, r);
     }
     dry.copyFrom(0, 0, work, 0, 0, n);
     dry.copyFrom(1, 0, work, 1, 0, n);
-    captures[Room].process(work, n, !bypass && loaded[Room] && p("reverbOn") > .5f, false, 0, false);
+    captures[Room].process(work, n, !bypass && loaded[Room] && par.reverbOn->load() > .5f, false, 0, false);
     for (int i = 0; i < n; ++i)
     {
-        float rm = reverbMix.next(!bypass && loaded[Room] && p("reverbOn") > .5f ? p("reverbMix") * .01f : 0);
+        float rm = reverbMix.next(!bypass && loaded[Room] && par.reverbOn->load() > .5f ? par.reverbMix->load() * .01f : 0);
         float g = outputGain.next(outTarget);
         for (int ch = 0; ch < getTotalNumOutputChannels(); ++ch)
         {
@@ -583,12 +606,44 @@ void LowlineProcessor::clearSlot(Slot s)
 void LowlineProcessor::workerLoop()
 {
     String batchError;
+    // Opening a preset and saving a portable one: see openPreset and savePreset.
+    const auto presetFiles = [this]
+    {
+        std::optional<File> open;
+        std::optional<PortableSave> save;
+        {
+            std::lock_guard g(presetMutex);
+            presetRequested = false;
+            open.swap(presetToOpen);
+            save.swap(portableToSave);
+        }
+        if (save)
+        {
+            if (writePortablePreset(save->file, save->state))
+            {
+                { std::lock_guard g(presetMutex); savedSignature = save->signature; }
+                triggerAsyncUpdate(); // marks the preset clean on the message thread
+            }
+            else finishPresetWork();
+        }
+        if (open)
+        {
+            MemoryBlock bytes;
+            if (buildPreset(*open, bytes))
+            {
+                { std::lock_guard g(presetMutex); pendingPreset = std::move(bytes); ++openedPresets; }
+                triggerAsyncUpdate();
+            }
+            else finishPresetWork();
+        }
+    };
     for (;;)
     {
         Job job;
         {
             std::unique_lock g(jobsMutex);
-            jobsReady.wait_for(g, std::chrono::milliseconds(30), [this] { return stopping || !jobs.empty(); });
+            jobsReady.wait_for(g, std::chrono::milliseconds(30),
+                               [this] { return stopping || !jobs.empty() || presetRequested.load(); });
             if (stopping)
                 return;
             if (jobs.empty())
@@ -607,10 +662,12 @@ void LowlineProcessor::workerLoop()
                         triggerAsyncUpdate();
                     }
                 }
+                presetFiles();
                 continue;
             }
             job = jobs.front();
             jobs.pop_front();
+            jobRunning = true;
         }
         try
         {
@@ -668,7 +725,8 @@ void LowlineProcessor::workerLoop()
                 setStatus(batchError);
                 batchError.clear();
             }
-            busy = !jobs.empty();
+            jobRunning = false;
+            busy = !jobs.empty() || presetWork.load() > 0;
         }
     }
 }
@@ -894,25 +952,19 @@ void LowlineProcessor::savePreset(const File &f, bool portable)
     getStateInformation(b);
     if (portable)
     {
-        auto xml = getXmlFromBinary(b.getData(), int(b.getSize()));
-        auto tree = ValueTree::fromXml(*xml);
-        int64 total = 0;
-        for (int slot = 0; slot < 4; ++slot)
+        // Embedding reads every NAM and IR (up to 192 MB): the worker writes the file and
+        // handleAsyncUpdate marks the preset clean, so the interface never stalls.
+        PortableSave save{f, b, SHA256(b).toHexString()};
         {
-            const String path = tree.getProperty("file" + String(slot)).toString();
-            if (path.isEmpty()) continue;
-            File asset(path);
-            if (!asset.existsAsFile())
-            { setStatus("Portable save failed: " + asset.getFileName() + " is missing. Load it again or clear the slot."); return; }
-            const auto size = asset.getSize(); total += size;
-            if (size <= 0 || size > 64 * 1024 * 1024 || total > 192 * 1024 * 1024)
-            { setStatus("Portable save failed: missing or oversized asset (64 MB/file, 192 MB total)."); return; }
-            MemoryBlock bytes;
-            if (!asset.loadFileAsData(bytes)) { setStatus("Cannot read asset for portable preset."); return; }
-            tree.setProperty("asset" + String(slot), bytes.toBase64Encoding(), nullptr);
-            tree.setProperty("ext" + String(slot), asset.getFileExtension(), nullptr);
+            std::lock_guard g(presetMutex);
+            if (!portableToSave) ++presetWork;
+            portableToSave = std::move(save);
+            presetRequested = true;
         }
-        auto portableXml = tree.createXml(); b.reset(); copyXmlToBinary(*portableXml, b);
+        { std::lock_guard g(jobsMutex); busy = true; }
+        jobsReady.notify_one();
+        setStatus("Saving preset / Salvataggio...");
+        return;
     }
     TemporaryFile temporary(f);
     if (!temporary.getFile().replaceWithData(b.getData(), b.getSize()) || !temporary.overwriteTargetFileWithTemporary())
@@ -920,10 +972,55 @@ void LowlineProcessor::savePreset(const File &f, bool portable)
     else
     { markClean(); setStatus("Preset saved / Salvato"); }
 }
+bool LowlineProcessor::writePortablePreset(const File &f, const MemoryBlock &state)
+{
+    auto xml = getXmlFromBinary(state.getData(), int(state.getSize()));
+    if (!xml) { setStatus("Cannot save preset"); return false; }
+    auto tree = ValueTree::fromXml(*xml);
+    int64 total = 0;
+    for (int slot = 0; slot < 4; ++slot)
+    {
+        const String path = tree.getProperty("file" + String(slot)).toString();
+        if (path.isEmpty()) continue;
+        File asset(path);
+        if (!asset.existsAsFile())
+        { setStatus("Portable save failed: " + asset.getFileName() + " is missing. Load it again or clear the slot."); return false; }
+        const auto size = asset.getSize(); total += size;
+        if (size <= 0 || size > 64 * 1024 * 1024 || total > 192 * 1024 * 1024)
+        { setStatus("Portable save failed: missing or oversized asset (64 MB/file, 192 MB total)."); return false; }
+        MemoryBlock bytes;
+        if (!asset.loadFileAsData(bytes)) { setStatus("Cannot read asset for portable preset."); return false; }
+        tree.setProperty("asset" + String(slot), bytes.toBase64Encoding(), nullptr);
+        tree.setProperty("ext" + String(slot), asset.getFileExtension(), nullptr);
+        // The content hash names the extracted copy: whoever opens the preset can find an
+        // asset it already extracted without decoding and hashing it again.
+        tree.setProperty("hash" + String(slot), SHA256(bytes).toHexString(), nullptr);
+    }
+    MemoryBlock b;
+    auto portableXml = tree.createXml(); copyXmlToBinary(*portableXml, b);
+    TemporaryFile temporary(f);
+    if (!temporary.getFile().replaceWithData(b.getData(), b.getSize()) || !temporary.overwriteTargetFileWithTemporary())
+    { setStatus("Cannot save preset"); return false; }
+    return true;
+}
 bool LowlineProcessor::buildPreset(const File &f, MemoryBlock &out)
 {
+    const auto key = f.getFullPathName();
+    const auto modifiedAt = f.getLastModificationTime();
+    const auto fileSize = f.getSize();
+    {
+        // Same file, unchanged, extracted assets still there: nothing to read or hash.
+        std::lock_guard g(extractedMutex);
+        if (const auto known = extracted.find(key); known != extracted.end() && known->second.modified == modifiedAt &&
+            known->second.size == fileSize &&
+            std::all_of(known->second.assets.begin(), known->second.assets.end(), [](const String &a) { return File(a).existsAsFile(); }))
+        {
+            out = known->second.bytes;
+            return true;
+        }
+    }
     MemoryBlock b;
-    if (f.getSize() > 300LL * 1024 * 1024 || !f.loadFileAsData(b))
+    if (fileSize > 300LL * 1024 * 1024 || !f.loadFileAsData(b))
     {
         setStatus("Cannot read preset");
         return false;
@@ -936,43 +1033,73 @@ bool LowlineProcessor::buildPreset(const File &f, MemoryBlock &out)
     }
     auto tree = ValueTree::fromXml(*xml);
     int64 total = 0;
+    StringArray assets;
     for (int slot = 0; slot < 4; ++slot)
     {
         const String encoded = tree.getProperty("asset" + String(slot)).toString();
         if (encoded.isEmpty()) continue;
-        MemoryBlock bytes;
-        if (!bytes.fromBase64Encoding(encoded) || bytes.getSize() > 64 * 1024 * 1024)
-        { setStatus("Invalid portable asset."); return false; }
-        total += int64(bytes.getSize());
+        // MemoryBlock::toBase64Encoding writes the size first ("<bytes>.<data>").
+        const int64 declared = encoded.upToFirstOccurrenceOf(".", false, false).getLargeIntValue();
+        total += declared;
         const String ext = tree.getProperty("ext" + String(slot)).toString().toLowerCase();
-        if (total > 192LL * 1024 * 1024 || (slot < 2 ? ext != ".nam" : !StringArray{".wav", ".aif", ".aiff"}.contains(ext)))
+        if (declared <= 0 || declared > 64 * 1024 * 1024 || total > 192LL * 1024 * 1024 ||
+            (slot < 2 ? ext != ".nam" : !StringArray{".wav", ".aif", ".aiff"}.contains(ext)))
         { setStatus("Invalid portable asset type or size."); return false; }
         auto cache = lowline::platform::appData().getChildFile("Assets");
         if (cache.createDirectory().failed()) { setStatus("Cannot create asset cache."); return false; }
-        // The name is the content hash: an existing file of the same size is already that asset,
-        // so Program Change switching does not re-hash large IRs every time.
-        auto asset = cache.getChildFile(SHA256(bytes).toHexString() + ext);
-        if (!asset.existsAsFile() || asset.getSize() != int64(bytes.getSize()))
+        // The name is the content hash. Presets saved since 0.5.3 carry it: an extracted file of
+        // the declared size is then that asset already, with no decoding and no hashing. Older
+        // presets are hashed once here, then remembered in extracted.
+        const String stored = tree.getProperty("hash" + String(slot)).toString().toLowerCase();
+        const bool hashed = stored.length() == 64 && stored.containsOnly("0123456789abcdef");
+        auto asset = hashed ? cache.getChildFile(stored + ext) : File{};
+        if (!hashed || !asset.existsAsFile() || asset.getSize() != declared)
         {
-            TemporaryFile temporary(asset);
-            if (!temporary.getFile().replaceWithData(bytes.getData(), bytes.getSize()) ||
-                !temporary.overwriteTargetFileWithTemporary())
-            { setStatus("Cannot extract portable asset."); return false; }
+            MemoryBlock bytes;
+            if (!bytes.fromBase64Encoding(encoded) || int64(bytes.getSize()) != declared)
+            { setStatus("Invalid portable asset."); return false; }
+            asset = cache.getChildFile(SHA256(bytes).toHexString() + ext);
+            if (!asset.existsAsFile() || asset.getSize() != int64(bytes.getSize()))
+            {
+                TemporaryFile temporary(asset);
+                if (!temporary.getFile().replaceWithData(bytes.getData(), bytes.getSize()) ||
+                    !temporary.overwriteTargetFileWithTemporary())
+                { setStatus("Cannot extract portable asset."); return false; }
+            }
         }
         tree.setProperty("file" + String(slot), asset.getFullPathName(), nullptr);
         tree.removeProperty("asset" + String(slot), nullptr);
         tree.removeProperty("ext" + String(slot), nullptr);
+        tree.removeProperty("hash" + String(slot), nullptr);
+        assets.add(asset.getFullPathName());
     }
-    auto extracted = tree.createXml(); out.reset(); copyXmlToBinary(*extracted, out);
+    auto extractedXml = tree.createXml(); out.reset(); copyXmlToBinary(*extractedXml, out);
+    {
+        std::lock_guard g(extractedMutex);
+        if (extracted.size() >= 64 && !extracted.count(key)) extracted.erase(extracted.begin());
+        extracted[key] = {modifiedAt, fileSize, out, assets};
+    }
     return true;
 }
 void LowlineProcessor::openPreset(const File &f)
 {
-    MemoryBlock bytes;
-    if (!buildPreset(f, bytes)) return;
-    setStateInformation(bytes.getData(), (int)bytes.getSize());
-    cleanWhenReady = true;
+    // Read, checked and extracted on the worker (a portable preset can be hundreds of MB), then
+    // applied on the message thread by handleAsyncUpdate. busy stays true until it is applied.
     // Loader errors must remain visible instead of being overwritten by a success message.
+    {
+        std::lock_guard g(presetMutex);
+        if (!presetToOpen) ++presetWork;
+        presetToOpen = f;
+        presetRequested = true;
+    }
+    { std::lock_guard g(jobsMutex); busy = true; }
+    jobsReady.notify_one();
+}
+void LowlineProcessor::finishPresetWork(int count)
+{
+    std::lock_guard g(jobsMutex);
+    presetWork -= count;
+    busy = jobRunning || !jobs.empty() || presetWork.load() > 0;
 }
 void LowlineProcessor::handleAsyncUpdate()
 {
@@ -985,10 +1112,26 @@ void LowlineProcessor::handleAsyncUpdate()
         state.state.setProperty("presetName", getProgramName(factory), nullptr);
     }
     MemoryBlock bytes;
-    { std::lock_guard g(presetMutex); bytes.swapWith(pendingPreset); }
-    if (bytes.getSize() == 0) return;
-    setStateInformation(bytes.getData(), (int)bytes.getSize());
-    cleanWhenReady = true;
+    int opened = 0;
+    std::optional<String> saved;
+    {
+        std::lock_guard g(presetMutex);
+        bytes.swapWith(pendingPreset);
+        opened = std::exchange(openedPresets, 0);
+        saved.swap(savedSignature);
+    }
+    if (saved)
+    {
+        cleanSignature = *saved;
+        setStatus("Preset saved / Salvato");
+        finishPresetWork();
+    }
+    if (bytes.getSize() > 0)
+    {
+        setStateInformation(bytes.getData(), (int)bytes.getSize()); // queues the scene: busy
+        cleanWhenReady = true;
+    }
+    if (opened > 0) finishPresetWork(opened);
 }
 
 AudioProcessorEditor *LowlineProcessor::createEditor()

@@ -1,3 +1,12 @@
+# 0.5.3
+
+**Presets and Program Change**
+- Switching to a portable preset by Program Change no longer reads the whole file and decodes and hashes every embedded NAM and IR each time. A preset already opened is remembered (path, date, size); portable presets now record the hash of each asset, so an asset extracted before is found without decoding it. With a 7.7 MB portable preset, a repeated switch goes from about 88 ms to about 2 ms.
+- Opening a preset and saving a portable one run on the background worker, not in the interface: a large portable preset no longer freezes the window. The app stays "busy" until the preset is applied, as with model loading.
+
+**Audio**
+- The audio callback reads parameter values through pointers looked up once, instead of searching them by name (about 25 searches per sample). Radice's own processing (gate, compressor, booster, EQ, crossover, delay, limiter) uses about 4.5 times less CPU: 0.74 % instead of 3.35 % of one core in the benchmark, with identical output.
+
 # 0.5.2
 
 **All platforms**

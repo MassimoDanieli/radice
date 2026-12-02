@@ -69,8 +69,13 @@ class TempoPlayHead : public AudioPlayHead
 };
 void wait(LowlineProcessor &p)
 {
+    // Presets are read on the worker and applied on the message thread: deliver those updates
+    // here, as the app's message loop would.
     for (int i = 0; i < 1000 && p.busy; ++i)
+    {
         Thread::sleep(10);
+        p.handleUpdateNowIfNeeded();
+    }
     require(!p.busy, "background load completes");
 }
 int main(int argc, char **argv)
@@ -327,7 +332,7 @@ int main(int argc, char **argv)
         AudioProcessor::copyXmlToBinary(wrongRoot, wrongBytes);
         wrongPreset.replaceWithData(wrongBytes.getData(), wrongBytes.getSize());
         set(p, "blend", 37);
-        p.openPreset(wrongPreset);
+        p.openPreset(wrongPreset); wait(p);
         require(p.state.getRawParameterValue("blend")->load() == 37 && p.status().contains("Invalid"),
                 "foreign XML preset is rejected without changing controls");
         LowlineProcessor shaping;
@@ -385,7 +390,15 @@ int main(int argc, char **argv)
                 "MIDI learn replaces the target assignment and accepts another channel");
         auto portablePreset = temp.getChildFile("portable.lowline");
         portableSource.savePreset(portablePreset, true);
-        require(portablePreset.existsAsFile(), "portable preset is saved");
+        require(portableSource.busy, "a portable preset is written on the worker, not in the caller");
+        wait(portableSource);
+        require(portablePreset.existsAsFile() && !portableSource.isDirty(), "portable preset is saved and marked clean");
+        MemoryBlock portableBytes;
+        require(portablePreset.loadFileAsData(portableBytes), "read the portable preset");
+        const auto portableTree = ValueTree::fromXml(*AudioProcessor::getXmlFromBinary(portableBytes.getData(), int(portableBytes.getSize())));
+        const String ampHash = portableTree.getProperty("hash1").toString();
+        require(ampHash.length() == 64 && portableTree.getProperty("hash3").toString().length() == 64,
+                "a portable preset records the content hash of each asset");
         portableModel.deleteFile(); portableIR.deleteFile();
         LowlineProcessor restored;
         restored.prepareToPlay(48000, 256);
@@ -394,6 +407,29 @@ int main(int argc, char **argv)
                 "portable preset restores models and IRs without original paths");
         settle(restored, b, .2f);
         require(std::abs(b.getSample(0, 255) - .1f) < .002f, "portable NAM still produces the expected output");
+        {
+            // Program Change and repeated opening: an extracted asset is found by its hash, so the
+            // embedded copy is neither decoded nor hashed again. Proof: a preset whose embedded
+            // data is garbage of the right size still opens, because it is never read.
+            auto tree = portableTree.createCopy();
+            const String asset = tree.getProperty("asset1").toString();
+            const String prefix = asset.upToFirstOccurrenceOf(".", true, false);
+            tree.setProperty("asset1", prefix + String::repeatedString("A", asset.length() - prefix.length()), nullptr);
+            MemoryBlock bytes; AudioProcessor::copyXmlToBinary(*tree.createXml(), bytes);
+            auto known = temp.getChildFile("known-assets.lowline");
+            known.replaceWithData(bytes.getData(), bytes.getSize());
+            LowlineProcessor reopened;
+            reopened.prepareToPlay(48000, 256);
+            reopened.openPreset(known); wait(reopened);
+            require(reopened.slotName(LowlineProcessor::Amp) == ampHash + ".nam",
+                    "an asset already extracted is found by its hash without decoding the preset copy");
+            // An extracted file that disappeared is extracted again, even for a preset seen before.
+            auto extractedAmp = lowline::platform::appData().getChildFile("Assets").getChildFile(ampHash + ".nam");
+            require(extractedAmp.deleteFile(), "remove the extracted amp model");
+            reopened.openPreset(portablePreset); wait(reopened);
+            require(extractedAmp.existsAsFile() && reopened.slotName(LowlineProcessor::Amp) == ampHash + ".nam",
+                    "a missing extracted asset is written again");
+        }
         require(restored.midiDescription().contains("CC 45"), "MIDI learn is global: a new instance uses it");
         MidiBuffer expression;
         expression.addEvent(MidiMessage::controllerEvent(1, 45, 0), 0);
@@ -499,7 +535,7 @@ int main(int argc, char **argv)
         AudioProcessor::copyXmlToBinary(*invalidAssetXml, invalidPortable);
         auto invalidAssetPreset = temp.getChildFile("invalid-asset.lowline");
         invalidAssetPreset.replaceWithData(invalidPortable.getData(), invalidPortable.getSize());
-        set(restored, "blend", 44); restored.openPreset(invalidAssetPreset);
+        set(restored, "blend", 44); restored.openPreset(invalidAssetPreset); wait(restored);
         require(restored.state.getRawParameterValue("blend")->load() == 44 && restored.status().contains("Invalid"),
                 "invalid portable asset is rejected before changing controls");
         model.deleteFile();

@@ -449,9 +449,8 @@ void LowlineWorkbench::activate(int direction)
     e.path = f.getFullPathName();
     if (lowline::platform::isPreset(f))
     {
-        proc.openPreset(f);
-        e.tags = proc.presetTags();
-        e.title = proc.presetName();
+        proc.openPreset(f); // read on the worker: title and tags are filled in by timerCallback
+        openingPreset = e.path;
     }
     else
     {
@@ -620,6 +619,18 @@ void LowlineWorkbench::timerCallback()
             scanned.clear();
         }
         addFiles(files);
+    }
+    if (openingPreset.isNotEmpty() && !proc.busy)
+    {
+        for (auto &e : items)
+            if (e.path == openingPreset)
+            {
+                e.tags = proc.presetTags();
+                e.title = proc.presetName();
+            }
+        openingPreset.clear();
+        saveCatalog();
+        list.repaint();
     }
     const auto details = proc.presetName() + "\n" + proc.presetTags() + "\n" + proc.presetNotes();
     if (details != lastPresetDetails && !name.hasKeyboardFocus(true) && !tags.hasKeyboardFocus(true) &&

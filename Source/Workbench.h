@@ -45,6 +45,7 @@ class LowlineWorkbench : public juce::Component,
     std::atomic<bool> scanReady{false}, scanning{false};
     int requestedScan = 0, finishedScan = 0;
     juce::String lastPresetDetails;
+    juce::String openingPreset; // library entry whose title and tags arrive once the preset is applied
     void run() override;
     void timerCallback() override;
     int getNumRows() override
